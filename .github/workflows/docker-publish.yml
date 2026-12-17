@@ -2,9 +2,19 @@ name: Build and Publish Docker Image
 
 on:
   schedule:
-    # Weekly rebuild: picks up new PHP patch releases and base image security fixes.
+    # Hourly: builds only tags that are missing or whose base image changed.
+    # A new PHP patch release is published within the hour after its official base image appears.
+    # A run with nothing to build takes about 20 s. Public repo: standard runners cost nothing.
+    - cron: '17 * * * *'
+    # Weekly full rebuild: picks up Debian package updates that come without a new base image.
+    # FORCE below matches this exact string.
     - cron: '0 3 * * 0'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild every PHP line, also those already up to date'
+        type: boolean
+        default: false
   push:
     branches: [ "master" ]
   pull_request:
@@ -14,6 +24,11 @@ on:
 permissions:
   contents: read
 
+# One publish run at a time per branch: an hourly run waits for a long build instead of racing it.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   IMAGE: docker.io/lucidmodules/docker-magento2-php
 
@@ -22,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.discover.outputs.matrix }}
+      build: ${{ steps.discover.outputs.build }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -29,9 +45,13 @@ jobs:
       - name: Discover latest PHP versions
         id: discover
         run: python3 .github/scripts/discover.py
+        env:
+          FORCE: ${{ github.event_name == 'push' || github.event_name == 'pull_request' || github.event.schedule == '0 3 * * 0' || inputs.force == true }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
 
   build:
     needs: discover
+    if: needs.discover.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -66,3 +86,7 @@ jobs:
           build-args: |
             PHP_VERSION=${{ matrix.php_version }}
           tags: ${{ matrix.tags }}
+          # The base image this was built on; discover.py compares it to decide on a rebuild.
+          annotations: |
+            index:org.opencontainers.image.base.name=${{ matrix.base_name }}
+            index:org.opencontainers.image.base.digest=${{ matrix.base_digest }}
