@@ -44,11 +44,13 @@ def get_json(url):
 
 @functools.lru_cache(maxsize=None)
 def registry_token(repo):
-    """Docker Hub pull token for repo. Logged in when DOCKER_USERNAME/DOCKER_PASSWORD are set: anonymous
-    pulls are limited per IP, and GitHub-hosted runners share IPs. Pull requests from forks get no secrets
-    and fall back to anonymous."""
+    """Docker Hub pull token for repo. Logged in when DOCKER_PASSWORD is set: anonymous pulls are limited
+    per IP, and GitHub-hosted runners share IPs. Pull requests from forks get no secrets and fall back to
+    anonymous. The user is the image's namespace: the workflow must not pass the DOCKER_USERNAME secret,
+    because GitHub then drops every job output containing it, and every image tag does."""
     headers = {}
-    if (user := os.environ.get("DOCKER_USERNAME")) and (password := os.environ.get("DOCKER_PASSWORD")):
+    if password := os.environ.get("DOCKER_PASSWORD"):
+        user = IMAGE.removeprefix("docker.io/").split("/")[0]
         headers["Authorization"] = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
     return fetch_json(REGISTRY_AUTH.format(repo=repo), headers)[0]["token"]
 
